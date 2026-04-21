@@ -699,6 +699,10 @@ int apply_backup_write_status(struct flash_mem *flash_mem)
 	size_t rest_count = flash_mem->write_size - ERASE_PAGE_SIZE;
 
 	flash_mem->save_flag = SAVE_FLAG;
+	/* Prevent leftover bytes from the previous call's tail from reaching
+	 * flash: fill the whole rest_buf with the erased-flash pattern first,
+	 * then overwrite the valid prefix. */
+	memset(flash_mem->rest_buf, 0xFF, sizeof(flash_mem->rest_buf));
 	memcpy(flash_mem->rest_buf, &to_flash_buf[ERASE_PAGE_SIZE], rest_count);
 	flush_patch_status(&apply_patch, flash_mem);
 
