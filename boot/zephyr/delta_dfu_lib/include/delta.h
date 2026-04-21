@@ -18,12 +18,6 @@
 #include "detools.h"
 
 
-/* DELTA_ENABLE_LOG intentionally left undefined: diagnostic test to
- * determine whether any #ifdef DELTA_ENABLE_LOG printf is load-bearing
- * for compiler correctness (masking an aliasing bug the way the
- * apply_backup_write_status printf did). Re-enable by uncommenting. */
-#define DELTA_ENABLE_LOG			1
-
 /* IMAGE OFFSETS AND SIZES */
 #define PRIMARY_OFFSET 				FLASH_AREA_OFFSET(image_0)
 #define PRIMARY_SIZE 				FLASH_AREA_SIZE(image_0)
@@ -52,7 +46,6 @@
 #define ADDR_LEN 4
 #define DATA_HEADER (DATA_LEN+ADDR_LEN)
 
-#define MAGIC_VALUE3 0x20221500
 #define ERASE_PAGE_SIZE (PAGE_SIZE*2)
 
 #define IMAGE_ARRAY_SIZE 512

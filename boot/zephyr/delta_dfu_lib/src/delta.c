@@ -61,27 +61,8 @@ static int delta_init_flash_mem(struct flash_mem *flash)
 
 	image_position_adjust.count = 0;
 
-	// printf("\nInit: mcuboot_pad=0X%X from_current=0X%lX to_current=0X%lX patch_current=0X%lX STATUS_ADDRESS=0X%lX backup_addr=0x%lX\t write_size=%d\n",
-	// 		MCUBOOT_PAD_SIZE,flash->from_current, flash->to_current, flash->patch_current,status_address,flash->backup_addr, flash->write_size);
-
 	return DELTA_OK;
 }
-
-#ifdef DELTA_ENABLE_LOG
-// __attribute__((unused))
-// static void print_apply_patch_info(struct detools_apply_patch_t *apply_patch)
-// {
-// 	printk("chunk.size=%d chunk.offset=%d patch_offset=%d to_offset=%d from_offset=%d chunk_size=%d reader:state=%d value=%d offset=%d issigned=%d\r"
-// 			"heatshrink: window_sz2=%d lookahead_sz2=%d decoder:head_index=%d state=%d output_count=%d output_index=%d current_byte=%d bit_index=%d\r\n",
-// 			apply_patch->chunk.size,apply_patch->chunk.offset,apply_patch->patch_offset,apply_patch->to_offset,apply_patch->from_offset,apply_patch->chunk_size,
-// 			apply_patch->patch_reader.size.state,apply_patch->patch_reader.size.value,apply_patch->patch_reader.size.offset,apply_patch->patch_reader.size.is_signed,
-// 			apply_patch->patch_reader.compression.heatshrink.window_sz2,apply_patch->patch_reader.compression.heatshrink.lookahead_sz2,
-// 			apply_patch->patch_reader.compression.heatshrink.decoder.head_index,apply_patch->patch_reader.compression.heatshrink.decoder.state,
-// 			apply_patch->patch_reader.compression.heatshrink.decoder.output_count,apply_patch->patch_reader.compression.heatshrink.decoder.output_index,
-// 			apply_patch->patch_reader.compression.heatshrink.decoder.current_byte,apply_patch->patch_reader.compression.heatshrink.decoder.bit_index);
-// }
-#endif
-
 
 static int save_backup_image(void *arg_p)
 {
@@ -94,12 +75,10 @@ static int save_backup_image(void *arg_p)
 
 	struct flash_mem *flash = (struct flash_mem *)arg_p;
 
-	// printk("==== Write adjustment to Flash\r");
-	//write image_position_adjust to Flash
 	for (i = 0; i < image_position_adjust.count; i++) {
 		total_size += (DATA_HEADER +image_position_adjust.size[i]);  //addr->4bytes len->2bytes
 	}
-	printk("==== total_count=%d\t totat_size=%d\r\n", image_position_adjust.count,total_size);
+	printk("total_count=%d\t totat_size=%d\r\n", image_position_adjust.count,total_size);
 
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
 	uint32_t patch_len= patch_size + MCUBOOT_PAD_SIZE + HEADER_SIZE + PAGE_SIZE - (patch_size + MCUBOOT_PAD_SIZE + HEADER_SIZE)%PAGE_SIZE;
@@ -107,7 +86,7 @@ static int save_backup_image(void *arg_p)
 #else
 	if((status_address + 4*PAGE_SIZE + total_size) > (SECONDARY_OFFSET + SECONDARY_SIZE - PAGE_SIZE)) {		//4 pages to save status pages + the last 1 page reserve
 #endif
-		printk("## The delta file has a big variation!\r\n");
+		printk("The delta file has a big variation!\r\n");
 		return -DELTA_WRITING_ERROR;
 	}
 
@@ -137,8 +116,6 @@ static int save_backup_image(void *arg_p)
 
 	delta_init_flash_mem(flash);
 	flash->backup_addr = magic;
-	// printk("backup_addr = %p\r\n", flash->backup_addr);
-	//apply_write_status(flash,STATUS_ADDRESS);
 	apply_write_status(flash,status_address + PAGE_SIZE*3);
 
 	flash_erase(flash_device, status_address, PAGE_SIZE*3);			//clean backup information
@@ -160,9 +137,6 @@ static int traverse_flash_write(void *arg_p,
 	if (!flash) {
 		return -DELTA_CASTING_ERROR;
 	}
-#ifdef DELTA_ENABLE_LOG
-	// printk("to_flash write size 0x%x\r", size);
-#endif
 	flash->write_size += size;
 	if (flash->write_size >= ERASE_PAGE_SIZE) {
 	#ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
@@ -171,9 +145,6 @@ static int traverse_flash_write(void *arg_p,
 	#else
 		flash->erased_addr =  flash->to_current + ERASE_PAGE_SIZE;
 	#endif
-#ifdef DELTA_ENABLE_LOG
-		// printk("==== erased_addr 0x%lX\r", (long)flash->erased_addr);
-#endif
 		flash->to_current += (off_t) ERASE_PAGE_SIZE;
 		flash->write_size = flash->write_size - ERASE_PAGE_SIZE;
 	}
@@ -189,11 +160,9 @@ static int apply_last_buffer(void *arg_p)
 	int rc;
 	size_t write_aligned;
 
-	// printk("===== Apply last Flash buffer\r\n");
 	if (flash_erase(flash_device, flash->to_current, ERASE_PAGE_SIZE)) {
 		return -DELTA_CLEARING_ERROR;
 	}
-	// printk("last Flash buffer:addr=0X%lx\t write_size=%d\r\n",flash->to_current,flash->write_size);
 	/* nRF flash requires 4-byte aligned write size. The tail can be
 	 * any number of image bytes; pad up to the next word boundary with
 	 * 0xFF (erased value) so flash_write doesn't return -EINVAL. */
@@ -244,13 +213,7 @@ static int write_new_image_to_flash(struct flash_mem *flash)
 	memcpy(to_flash_buf, &to_flash_buf[ERASE_PAGE_SIZE], flash->write_size);
 
 	memcpy(flash->rest_buf,&to_flash_buf[ERASE_PAGE_SIZE], flash->write_size);
-	//apply_write_status(flash,STATUS_ADDRESS);
 	apply_write_status(flash,status_address + PAGE_SIZE*3);
-#ifdef DELTA_ENABLE_LOG
-	// printf("\nErase: from_current=0x%lX to_current=0x%lX patch_current=0x%lX backup_addr=0x%lX\t write_size=%d\n",
-	// 		(long)flash->from_current, (long)flash->to_current, (long)flash->patch_current, (long)flash->backup_addr, flash->write_size);
-	//print_apply_patch_info(&apply_patch);
-#endif
 	return DELTA_OK;
 }
 
@@ -274,15 +237,9 @@ static int apply_flash_write(void *arg_p,
 	flash->write_size += size;
 
 	if (flash->write_size >= ERASE_PAGE_SIZE) {
-	#ifdef DELTA_ENABLE_LOG
-		// printk("Start to_flash write size 0x%x to 0x%lX at\r\n\n",flash->write_size,(long)(flash->to_current + flash->write_size));
-	#endif
 		apply_backup_write_status(flash);
 		flush_patch_status(&apply_patch,flash);
 		write_new_image_to_flash(flash);
-	#ifdef DELTA_ENABLE_LOG
-		// printk("End to_flash write to 0x%lX at\r\n\n",(long)(flash->to_current + flash->write_size));
-	#endif
 	}
 
 	return DELTA_OK;
@@ -312,9 +269,6 @@ static int traverse_flash_from_read(void *arg_p,
 	static int fatal_err = 0;
 
 	flash = (struct flash_mem *)arg_p;
-#ifdef DELTA_ENABLE_LOG
-	// printk("from_flash read size: 0x%x off: 0x%lX\r", size, (long)flash->from_current);
-#endif
 	if (!flash) {
 		return -DELTA_CASTING_ERROR;
 	}
@@ -327,9 +281,6 @@ static int traverse_flash_from_read(void *arg_p,
 	}
 
 	if (flash->from_current < flash->erased_addr) {
-	#ifdef DELTA_ENABLE_LOG
-		// printk("=== adjust pos %d\r", image_position_adjust.count);
-	#endif
 		image_position_adjust.addr[image_position_adjust.count] = flash->from_current;
 		image_position_adjust.size[image_position_adjust.count] = size;
 		image_position_adjust.count++;
@@ -368,10 +319,9 @@ static int apply_flash_from_read(void *arg_p,
 	}
 
 	if (flash->from_current < flash->erased_addr) {
-		//uint32_t magic[2];
 		uint8_t data[DATA_HEADER];
 
-		/** read the saved size and address which saved in the backup flash*/
+		/* Read the size+addr header saved in the backup flash area. */
 		if (flash_read(flash_device, flash->backup_addr, data, sizeof(data))) {
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
@@ -383,18 +333,12 @@ static int apply_flash_from_read(void *arg_p,
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
 		}
-	#ifdef DELTA_ENABLE_LOG
-		// printk("from_backup read size: 0x%x offset: 0x%lX\r", size, (long)flash->backup_addr);
-	#endif
 		if (flash_read(flash_device, flash->backup_addr, buf_p, size)) {
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
 		}
 		flash->backup_addr += size;
 	} else {
-	#ifdef DELTA_ENABLE_LOG
-		// printk("from_flash read size: 0x%x offset: 0x%lX\r", size, (long)flash->from_current);
-	#endif
 		if (flash_read(flash_device, flash->from_current, buf_p, size)) {
 			return -DELTA_READING_SOURCE_ERROR;
 		}
@@ -416,9 +360,6 @@ static int delta_flash_patch_read(void *arg_p,
 	struct flash_mem *flash;
 
 	flash = (struct flash_mem *)arg_p;
-#ifdef DELTA_ENABLE_LOG
-	// printk("patch_flash read size 0x%x from 0x%lX\r\n\n", size,(long)flash->patch_current);
-#endif
 	if (!flash) {
 		return -DELTA_CASTING_ERROR;
 	}
@@ -448,9 +389,6 @@ static int delta_flash_seek(void *arg_p, int offset)
 	struct flash_mem *flash;
 
 	flash = (struct flash_mem *)arg_p;
-#ifdef DELTA_ENABLE_LOG
-	// printk("from_flash seek offset %d\r", offset);
-#endif
 	if (!flash) {
 		return -DELTA_CASTING_ERROR;
 	}
@@ -526,15 +464,6 @@ static int init_patch_header(struct detools_apply_patch_t *self_p,
 		res = write_new_image_to_flash(flash);
 	}
 
-#ifdef DELTA_ENABLE_LOG
-	printk("Init patch header: reader:state=%d value=%d offset=%d issigned=%d heatshrink: window_sz2=%d lookahead_sz2=%d\r"
-			 "decoder:head_index=%d state=%d output_count=%d output_index=%d current_byte=%d bit_index=%d\r\n",
-			self_p->patch_reader.size.state,self_p->patch_reader.size.value,self_p->patch_reader.size.offset,self_p->patch_reader.size.is_signed,
-			self_p->patch_reader.compression.heatshrink.window_sz2,self_p->patch_reader.compression.heatshrink.lookahead_sz2,
-			self_p->patch_reader.compression.heatshrink.decoder.head_index,self_p->patch_reader.compression.heatshrink.decoder.state,
-			self_p->patch_reader.compression.heatshrink.decoder.output_count,self_p->patch_reader.compression.heatshrink.decoder.output_index,
-			self_p->patch_reader.compression.heatshrink.decoder.current_byte,self_p->patch_reader.compression.heatshrink.decoder.bit_index);
-#endif
     if (res < 0) {
         self_p->state = detools_apply_patch_state_failed_t;
     }
@@ -555,7 +484,6 @@ int delta_apply_init(struct flash_mem *flash,uint32_t patch_size,struct detools_
                                    flash);
 	if(flash->patch_current >= start_addr)
 	{
-		//printk("Init apply reader!!!!!!!!!!!!!!!!!!!!!!!!!!!!\r\n\r\n");
 		if (flash_read(flash_device, start_addr, chunk, sizeof(chunk))) {
 			return -DELTA_READING_PATCH_ERROR;
 		}
@@ -574,10 +502,6 @@ int traverse_delta_file(struct flash_mem *flash, struct detools_apply_patch_t *a
 	if (ret) {
 		return ret;
 	}
-#ifndef DELTA_ENABLE_LOG
-	// printf("\nTraverse: mcuboot_pad=0X%X\t from_current=0X%lX\t size=0x%X\t to_current=0X%lX\t size=0x%X\t patch_current=0X%lX\t patch_end=0X%lX\t backup_addr=0X%lX\n",
-	// 	MCUBOOT_PAD_SIZE,flash->from_current,PRIMARY_SIZE,flash->to_current,SECONDARY_SIZE,flash->patch_current,flash->patch_end, flash->backup_addr);
-#endif
 	ret = apply_patch_process(apply_patch, delta_flash_patch_read, patch_size, 0, flash);
 
 	return ret;
@@ -608,12 +532,6 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 	if (flash_read(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &header_st, sizeof(header_st))) {
 		return -DELTA_PATCH_HEADER_ERROR;
 	}
-#ifdef DELTA_ENABLE_LOG
-	printf("flag=%0X\t length=%0X\r\n", header_st.flag, header_st.length);
-	for(int i = 0; i < sizeof(header_st.hash_buf); i++) {
-		printf("%02X ",header_st.hash_buf[i]);
-	}
-#endif
 
 	if(new_patch == header_st.flag) {
 	#ifndef MCUBOOT_SIGN_PURE
@@ -679,7 +597,6 @@ off_t get_status_address(void)
 	if((save_addr < PRIMARY_OFFSET +  PAGE_SIZE*4) || (save_addr == PRIMARY_OFFSET +  PAGE_SIZE*5)) {
 		save_addr = PRIMARY_OFFSET +  PAGE_SIZE*4;
 	}
-	// printf("Get save_addr: %p\r\n",save_addr);
 	return save_addr;
 }
 #endif
@@ -736,17 +653,15 @@ int apply_write_status(struct flash_mem *flash,off_t addr)
 
 int apply_read_status(struct flash_mem *flash)
 {
-	// printf("READ: STATUS_ADDRESS = 0X%lX\r\n",status_address);
-
 	if (flash_read(flash_device, status_address, &g_bak_flash, sizeof(struct bak_flash_mem))) {
 			printk("magic1 read err\r");
 			return -DELTA_WRITING_ERROR;
 	}
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
-	// /** backup has been erased and only write a SAVE_FLAG, so we have to read the last status saved after new image been written */
+	/* Backup has been erased and only a SAVE_FLAG has been written; read
+	 * the last status saved after the new image was written. */
 	if((g_bak_flash.flash.save_flag == SAVE_FLAG) && (g_bak_flash.flash.backup_addr == 0xffffffff)) {
 		status_address -= PAGE_SIZE*4;
-		// printf("FIXED STATUS_ADDRESS = %p\r\n",status_address);
 	}
 #endif
 	if (flash_read(flash_device, status_address+PAGE_SIZE*3, flash, sizeof(struct flash_mem))) {
@@ -760,8 +675,6 @@ int apply_read_status(struct flash_mem *flash)
 		(flash->save_flag != SAVE_FLAG) ||
 	#endif
 		((g_bak_flash.flash.from_current!=flash->from_current || g_bak_flash.flash.backup_addr!=flash->backup_addr) && (g_bak_flash.flash.to_current == flash->to_current))) {
-		// printf("Last save failed, we should read backup data to restore the apply status!!!!!!\r\n");
-
 		*flash = g_bak_flash.flash;
 	#ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
 		if(flash->write_size >= ERASE_PAGE_SIZE) {
@@ -779,19 +692,6 @@ int apply_read_status(struct flash_mem *flash)
 			memcpy(to_flash_buf, flash->rest_buf, flash->write_size);
 		}
 	}
-
-#ifdef DELTA_ENABLE_LOG
-	printf("\nRead status: from_current=0X%lX to_current=0X%lX patch_current=0X%lX backup_addr=0X%lX write_size=%d\r"
-		"patch_offset=%d to_offset=%d from_offset=%d chunk_size=%d last_chunk_size=%d chunk.offset=%d apply_state=%d\r"
-		"reader:state=%d value=%d offset=%d issigned=%d\r"
-		"decoder:head_index=%d state=%d output_count=%d output_index=%d current_byte=%d bit_index=%d\r\n\n",
-	flash->from_current,flash->to_current,flash->patch_current,flash->backup_addr,flash->write_size,
-	flash->patch_offset,flash->to_offset,flash->from_offset,flash->chunk_size,flash->last_chunk_size,flash->chunk_offset,flash->state,
-	flash->size.state,flash->size.value,flash->size.offset,flash->size.is_signed,
-	flash->compression.heatshrink.decoder.head_index,flash->compression.heatshrink.decoder.state,
-	flash->compression.heatshrink.decoder.output_count,flash->compression.heatshrink.decoder.output_index,
-	flash->compression.heatshrink.decoder.current_byte,flash->compression.heatshrink.decoder.bit_index);
-#endif
 
 	if((flash->last_chunk_size > 0) && (flash->chunk_offset >= flash->last_chunk_size)) {
 		flash->patch_current += 0x200;
