@@ -18,7 +18,11 @@
 #include "detools.h"
 
 
-// #define DELTA_ENABLE_LOG			1
+/* DELTA_ENABLE_LOG intentionally left undefined: diagnostic test to
+ * determine whether any #ifdef DELTA_ENABLE_LOG printf is load-bearing
+ * for compiler correctness (masking an aliasing bug the way the
+ * apply_backup_write_status printf did). Re-enable by uncommenting. */
+#define DELTA_ENABLE_LOG			1
 
 /* IMAGE OFFSETS AND SIZES */
 #define PRIMARY_OFFSET 				FLASH_AREA_OFFSET(image_0)
@@ -51,7 +55,7 @@
 #define MAGIC_VALUE3 0x20221500
 #define ERASE_PAGE_SIZE (PAGE_SIZE*2)
 
-#define IMAGE_ARRAY_SIZE PAGE_SIZE
+#define IMAGE_ARRAY_SIZE 512
 #define MAX_WRITE_UNIT 128  //relating to to/from array of process_data in detools.c
 
 /* Error codes. */

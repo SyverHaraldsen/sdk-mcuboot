@@ -243,8 +243,8 @@ boot_status_internal_off(const struct boot_status *bs, int elem_sz)
 int
 boot_slots_compatible(struct boot_loader_state *state)
 {
-    size_t num_sectors_pri;
-    size_t num_sectors_sec;
+    size_t num_sectors_pri = 0;
+    size_t num_sectors_sec = 0;
     size_t sector_sz_pri = 0;
     size_t sector_sz_sec = 0;
     size_t i;
