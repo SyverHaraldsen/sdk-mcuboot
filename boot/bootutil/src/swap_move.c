@@ -30,9 +30,7 @@
 
 #ifdef MCUBOOT_DELTA_UPGRADE
 #include "../../zephyr/delta_dfu_lib/include/delta.h"
-#define FLASH_NODEID 	DT_CHOSEN(zephyr_flash_controller)
 extern uint32_t patch_size;
-extern const struct device *flash_device;
 extern uint8_t opFlag;
 extern off_t status_address;
 extern struct detools_apply_patch_t apply_patch;
@@ -682,11 +680,11 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
     uint8_t source_hash[32] = {0};
     fih_int fih_rc = FIH_FAILURE;
 
-    flash_device = DEVICE_DT_GET(FLASH_NODEID);
-	if(!flash_device) {
-        BOOT_LOG_INF("Load flash driver failed\r\n");
-		return;
-	}
+    rc = delta_set_flash_areas(fap_pri, fap_sec);
+    if (rc) {
+        BOOT_LOG_INF("delta_set_flash_areas failed (%d)\r\n", rc);
+        return;
+    }
 
     fih_rc = get_source_hash(fap_pri, source_hash);
 	rc = delta_read_patch_header(source_hash, &patch_size, &opFlag);

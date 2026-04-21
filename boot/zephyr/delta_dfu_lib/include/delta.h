@@ -126,6 +126,15 @@ int delta_apply_init(struct flash_mem *flash,uint32_t patch_size,struct detools_
 int delta_check_and_apply(struct flash_mem *flash, struct detools_apply_patch_t *apply_patch);
 
 /**
+ * Bind the primary and secondary flash_area handles that delta logic will use.
+ * Must be called once by the caller (swap_move.c) before any other delta_*
+ * entry point. Enables the secondary slot to live on a different flash device
+ * than the primary — required when mcuboot_secondary is on external flash.
+ */
+int delta_set_flash_areas(const struct flash_area *fap_pri,
+                          const struct flash_area *fap_sec);
+
+/**
  * Functiong for reading the metadata from the patch and
  * changing the header to mark that the patch has been
  * applied.

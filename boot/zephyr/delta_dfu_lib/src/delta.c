@@ -6,11 +6,28 @@
 #include "../include/delta.h"
 #include "../../include/mcuboot_config/mcuboot_config.h"
 
-const struct device *flash_device;
+/* Partition handles bound by swap_move.c via delta_set_flash_areas() before
+ * any delta_* entry point is called. Every flash access goes through
+ * flash_area_*() on these so the secondary slot can live on a different
+ * device than the primary (thingy91x has image_1 on external QSPI while
+ * image_0 is on internal flash). All offset fields in struct flash_mem,
+ * status_address, save_addr, etc. are now *partition-relative* offsets. */
+static const struct flash_area *g_fap_pri;
+static const struct flash_area *g_fap_sec;
+
+static inline const struct flash_area *status_area(void)
+{
+#ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
+	return g_fap_pri;
+#else
+	return g_fap_sec;
+#endif
+}
+
 uint32_t patch_size;
 static uint8_t to_flash_buf[ERASE_PAGE_SIZE + MAX_WRITE_UNIT];
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
-off_t status_address = PRIMARY_OFFSET + PAGE_SIZE*4;
+off_t status_address = PAGE_SIZE*4;
 #else
 off_t status_address = 0;
 #endif
@@ -34,6 +51,27 @@ struct
 } image_position_adjust;
 
 static void flush_patch_status(struct detools_apply_patch_t *self_p,struct flash_mem *flash);
+
+int delta_set_flash_areas(const struct flash_area *fap_pri,
+                          const struct flash_area *fap_sec)
+{
+	if (!fap_pri || !fap_sec) {
+		return -DELTA_NO_FLASH_FOUND;
+	}
+
+	/* The secondary slot may sit on external QSPI/SPI-NOR whose write
+	 * granularity differs from internal flash. MAX_WRITE_UNIT-aligned
+	 * write paths assume the device's write-block size divides it. */
+	uint8_t align = flash_area_align(fap_sec);
+	if (align == 0 || (MAX_WRITE_UNIT % align) != 0) {
+		return -DELTA_NO_FLASH_FOUND;
+	}
+
+	g_fap_pri = fap_pri;
+	g_fap_sec = fap_sec;
+	return DELTA_OK;
+}
+
 /*
  *  INIT
  */
@@ -44,15 +82,15 @@ static int delta_init_flash_mem(struct flash_mem *flash)
 		return -DELTA_NO_FLASH_FOUND;
 	}
 
-	flash->from_current = PRIMARY_OFFSET + PAGE_SIZE * move_up_pages;
+	flash->from_current = PAGE_SIZE * move_up_pages;
 	flash->from_end = flash->from_current + PRIMARY_SIZE - PAGE_SIZE;
 
-	flash->to_current = PRIMARY_OFFSET;
+	flash->to_current = 0;
 	flash->to_end = flash->to_current + PRIMARY_SIZE - PAGE_SIZE;
 
-	flash->erased_addr = PRIMARY_OFFSET;
+	flash->erased_addr = 0;
 
-	flash->patch_current = SECONDARY_OFFSET + MCUBOOT_PAD_SIZE + HEADER_SIZE;
+	flash->patch_current = MCUBOOT_PAD_SIZE + HEADER_SIZE;
 	flash->patch_end = flash->patch_current + SECONDARY_SIZE - HEADER_SIZE - MCUBOOT_PAD_SIZE - PAGE_SIZE;
 
 	flash->write_size = 0;
@@ -84,14 +122,14 @@ static int save_backup_image(void *arg_p)
 	uint32_t patch_len= patch_size + MCUBOOT_PAD_SIZE + HEADER_SIZE + PAGE_SIZE - (patch_size + MCUBOOT_PAD_SIZE + HEADER_SIZE)%PAGE_SIZE;
 	if ((patch_len + total_size) > SECONDARY_SIZE - PAGE_SIZE) {
 #else
-	if((status_address + 4*PAGE_SIZE + total_size) > (SECONDARY_OFFSET + SECONDARY_SIZE - PAGE_SIZE)) {		//4 pages to save status pages + the last 1 page reserve
+	if((status_address + 4*PAGE_SIZE + total_size) > (SECONDARY_SIZE - PAGE_SIZE)) {		//4 pages to save status pages + the last 1 page reserve
 #endif
 		printk("The delta file has a big variation!\r\n");
 		return -DELTA_WRITING_ERROR;
 	}
 
 	for (i = 1; i <= (total_size/PAGE_SIZE + 1); i++) {
-		flash_erase(flash_device, flash->patch_end - i * PAGE_SIZE, PAGE_SIZE);
+		flash_area_erase(g_fap_sec, flash->patch_end - i * PAGE_SIZE, PAGE_SIZE);
 	}
 	magic = addr = flash->patch_end - PAGE_SIZE * (i-1);
 
@@ -100,13 +138,13 @@ static int save_backup_image(void *arg_p)
 		*(uint16_t *)&data[0] = image_position_adjust.size[i];
 		*(uint32_t *)&data[DATA_LEN] = image_position_adjust.addr[i];
 
-		if (flash_read(flash_device, image_position_adjust.addr[i], &data[DATA_HEADER],
+		if (flash_area_read(g_fap_pri, image_position_adjust.addr[i], &data[DATA_HEADER],
 			image_position_adjust.size[i])) {
 			printk("flash read err\r");
 			return -DELTA_READING_SOURCE_ERROR;
 		}
 
-		if (flash_write(flash_device, addr, data, total_size)) {
+		if (flash_area_write(g_fap_sec, addr, data, total_size)) {
 			printk("flash write err\r");
 			return -DELTA_WRITING_ERROR;
 		}
@@ -118,9 +156,9 @@ static int save_backup_image(void *arg_p)
 	flash->backup_addr = magic;
 	apply_write_status(flash,status_address + PAGE_SIZE*3);
 
-	flash_erase(flash_device, status_address, PAGE_SIZE*3);			//clean backup information
+	flash_area_erase(status_area(), status_address, PAGE_SIZE*3);			//clean backup information
 
-	if (flash_write(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
+	if (flash_area_write(g_fap_sec, MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
 		return -DELTA_PATCH_HEADER_ERROR;
 	}
 
@@ -140,7 +178,7 @@ static int traverse_flash_write(void *arg_p,
 	flash->write_size += size;
 	if (flash->write_size >= ERASE_PAGE_SIZE) {
 	#ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
-		off_t save_address = PRIMARY_OFFSET + ((flash->to_current - PRIMARY_OFFSET)/(PAGE_SIZE*4) + 2) * (PAGE_SIZE*4);
+		off_t save_address = (flash->to_current/(PAGE_SIZE*4) + 2) * (PAGE_SIZE*4);
 		flash->erased_addr =  save_address +(PAGE_SIZE*4);
 	#else
 		flash->erased_addr =  flash->to_current + ERASE_PAGE_SIZE;
@@ -160,7 +198,7 @@ static int apply_last_buffer(void *arg_p)
 	int rc;
 	size_t write_aligned;
 
-	if (flash_erase(flash_device, flash->to_current, ERASE_PAGE_SIZE)) {
+	if (flash_area_erase(g_fap_pri, flash->to_current, ERASE_PAGE_SIZE)) {
 		return -DELTA_CLEARING_ERROR;
 	}
 	/* nRF flash requires 4-byte aligned write size. The tail can be
@@ -171,7 +209,7 @@ static int apply_last_buffer(void *arg_p)
 		memset(&to_flash_buf[flash->write_size], 0xFF,
 		       write_aligned - flash->write_size);
 	}
-	rc = flash_write(flash_device, flash->to_current, to_flash_buf, write_aligned);
+	rc = flash_area_write(g_fap_pri, flash->to_current, to_flash_buf, write_aligned);
 	if (rc) {
 		printk("flash write err = %d\r\n", rc);
 		return -DELTA_WRITING_ERROR;
@@ -180,7 +218,7 @@ static int apply_last_buffer(void *arg_p)
 	flash->to_current += flash->write_size;
 	flash->write_size = 0;
 
-	if (flash_write(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
+	if (flash_area_write(g_fap_sec, MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
 		return -DELTA_PATCH_HEADER_ERROR;
 	}
 
@@ -190,17 +228,17 @@ static int apply_last_buffer(void *arg_p)
 
 static int write_new_image_to_flash(struct flash_mem *flash)
 {
-	if (flash_erase(flash_device, flash->to_current, ERASE_PAGE_SIZE)) {
+	if (flash_area_erase(g_fap_pri, flash->to_current, ERASE_PAGE_SIZE)) {
 		return -DELTA_CLEARING_ERROR;
 	}
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
-	off_t save_address = PRIMARY_OFFSET + ((flash->to_current - PRIMARY_OFFSET)/(PAGE_SIZE*4) + 2) * (PAGE_SIZE*4);
+	off_t save_address = (flash->to_current/(PAGE_SIZE*4) + 2) * (PAGE_SIZE*4);
 	flash->erased_addr =  save_address +(PAGE_SIZE*4);
 #else
 	flash->erased_addr =  flash->to_current + ERASE_PAGE_SIZE;
 #endif
 
-	if (flash_write(flash_device, flash->to_current, to_flash_buf, ERASE_PAGE_SIZE)) {
+	if (flash_area_write(g_fap_pri, flash->to_current, to_flash_buf, ERASE_PAGE_SIZE)) {
 		printk("flash write2 err\r");
 		return -DELTA_WRITING_ERROR;
 	}
@@ -322,7 +360,7 @@ static int apply_flash_from_read(void *arg_p,
 		uint8_t data[DATA_HEADER];
 
 		/* Read the size+addr header saved in the backup flash area. */
-		if (flash_read(flash_device, flash->backup_addr, data, sizeof(data))) {
+		if (flash_area_read(g_fap_sec, flash->backup_addr, data, sizeof(data))) {
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
 		}
@@ -333,13 +371,13 @@ static int apply_flash_from_read(void *arg_p,
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
 		}
-		if (flash_read(flash_device, flash->backup_addr, buf_p, size)) {
+		if (flash_area_read(g_fap_sec, flash->backup_addr, buf_p, size)) {
 			fatal_err = -DELTA_READING_SOURCE_ERROR;
 			return -DELTA_READING_SOURCE_ERROR;
 		}
 		flash->backup_addr += size;
 	} else {
-		if (flash_read(flash_device, flash->from_current, buf_p, size)) {
+		if (flash_area_read(g_fap_pri, flash->from_current, buf_p, size)) {
 			return -DELTA_READING_SOURCE_ERROR;
 		}
 	}
@@ -367,7 +405,7 @@ static int delta_flash_patch_read(void *arg_p,
 		return -DELTA_INVALID_BUF_SIZE;
 	}
 
-	if (flash_read(flash_device, flash->patch_current, buf_p, size)) {
+	if (flash_area_read(g_fap_sec, flash->patch_current, buf_p, size)) {
 		return -DELTA_READING_PATCH_ERROR;
 	}
 
@@ -474,7 +512,7 @@ int delta_apply_init(struct flash_mem *flash,uint32_t patch_size,struct detools_
 {
 	int ret = -1;
 	uint8_t chunk[512];
-	off_t start_addr = SECONDARY_OFFSET + MCUBOOT_PAD_SIZE + HEADER_SIZE;
+	off_t start_addr = MCUBOOT_PAD_SIZE + HEADER_SIZE;
 
 	ret = detools_apply_patch_init(apply_patch,
                                    apply_flash_from_read,
@@ -484,7 +522,7 @@ int delta_apply_init(struct flash_mem *flash,uint32_t patch_size,struct detools_
                                    flash);
 	if(flash->patch_current >= start_addr)
 	{
-		if (flash_read(flash_device, start_addr, chunk, sizeof(chunk))) {
+		if (flash_area_read(g_fap_sec, start_addr, chunk, sizeof(chunk))) {
 			return -DELTA_READING_PATCH_ERROR;
 		}
 		ret = init_patch_header(apply_patch,chunk);
@@ -512,7 +550,7 @@ int delta_check_and_apply(struct flash_mem *flash, struct detools_apply_patch_t 
 {
 	int ret;
 
-	size_t patch_offset = flash->patch_current - (SECONDARY_OFFSET + MCUBOOT_PAD_SIZE + HEADER_SIZE);
+	size_t patch_offset = flash->patch_current - (MCUBOOT_PAD_SIZE + HEADER_SIZE);
 	ret = apply_patch_process(apply_patch, delta_flash_patch_read, patch_size, patch_offset, flash);
 
 	return ret;
@@ -529,7 +567,7 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 	} header_st;
 
 
-	if (flash_read(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &header_st, sizeof(header_st))) {
+	if (flash_area_read(g_fap_sec, MCUBOOT_PAD_SIZE, &header_st, sizeof(header_st))) {
 		return -DELTA_PATCH_HEADER_ERROR;
 	}
 
@@ -539,7 +577,7 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 			*op = DELTA_OP_TRAVERSE;
 
 			uint32_t opFlag = DELTA_OP_START;
-			if (flash_write(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
+			if (flash_area_write(g_fap_sec, MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
 				return -DELTA_PATCH_HEADER_ERROR;
 			}
 
@@ -552,7 +590,7 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 		*op = DELTA_OP_TRAVERSE;
 
 		uint32_t opFlag = DELTA_OP_START;
-		if (flash_write(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
+		if (flash_area_write(g_fap_sec, MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
 			return -DELTA_PATCH_HEADER_ERROR;
 		}
 		printf("source hash is matched, start delta update\r\n");
@@ -567,7 +605,10 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 
 	*size = header_st.length;
 #ifndef MCUBOOT_WRITE_STATUS_DYNAMIC
-	status_address = SECONDARY_OFFSET + MCUBOOT_PAD_SIZE + HEADER_SIZE + *size + PAGE_SIZE - (SECONDARY_OFFSET + MCUBOOT_PAD_SIZE + HEADER_SIZE + *size)%PAGE_SIZE;
+	/* status_address is now an offset within the secondary partition. The
+	 * SECONDARY_OFFSET terms in the old absolute-address arithmetic cancel
+	 * in the modulo because SECONDARY_OFFSET is page-aligned. */
+	status_address = MCUBOOT_PAD_SIZE + HEADER_SIZE + *size + PAGE_SIZE - (MCUBOOT_PAD_SIZE + HEADER_SIZE + *size)%PAGE_SIZE;
 #endif
 	return DELTA_OK;
 }
@@ -576,14 +617,14 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 off_t get_status_address(void)
 {
 	uint32_t flag = 0;
-	off_t save_addr = PRIMARY_OFFSET + PRIMARY_SIZE - PAGE_SIZE;
+	off_t save_addr = PRIMARY_SIZE - PAGE_SIZE;
 
-	while(save_addr >= PRIMARY_OFFSET +  PAGE_SIZE*4) {
-		flash_read(flash_device, save_addr, &flag, sizeof(flag));
+	while(save_addr >= PAGE_SIZE*4) {
+		flash_area_read(g_fap_pri, save_addr, &flag, sizeof(flag));
 		if(flag == SAVE_FLAG) {
 			flag = 0;
 			save_addr -= PAGE_SIZE;
-			flash_read(flash_device, save_addr, &flag, sizeof(flag));
+			flash_area_read(g_fap_pri, save_addr, &flag, sizeof(flag));
 			if(flag == SAVE_FLAG) {
 				save_addr -= PAGE_SIZE*2;
 			} else {
@@ -594,8 +635,8 @@ off_t get_status_address(void)
 		save_addr -= PAGE_SIZE;
 	}
 
-	if((save_addr < PRIMARY_OFFSET +  PAGE_SIZE*4) || (save_addr == PRIMARY_OFFSET +  PAGE_SIZE*5)) {
-		save_addr = PRIMARY_OFFSET +  PAGE_SIZE*4;
+	if((save_addr < PAGE_SIZE*4) || (save_addr == PAGE_SIZE*5)) {
+		save_addr = PAGE_SIZE*4;
 	}
 	return save_addr;
 }
@@ -624,14 +665,14 @@ int apply_backup_write_status(struct flash_mem *flash_mem)
 	flush_patch_status(&apply_patch, flash_mem);
 
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
-	status_address = PRIMARY_OFFSET + ((flash_mem->to_current - PRIMARY_OFFSET)/(PAGE_SIZE*4) + 1) * (PAGE_SIZE*4);
+	status_address = (flash_mem->to_current/(PAGE_SIZE*4) + 1) * (PAGE_SIZE*4);
 #endif
 
 	g_bak_flash.flash = *flash_mem;
 	memcpy(g_bak_flash.buffer, to_flash_buf, ERASE_PAGE_SIZE);
 
-	flash_erase(flash_device, status_address, PAGE_SIZE*3);
-	if (flash_write(flash_device, status_address, &g_bak_flash, sizeof(struct bak_flash_mem))) {
+	flash_area_erase(status_area(), status_address, PAGE_SIZE*3);
+	if (flash_area_write(status_area(), status_address, &g_bak_flash, sizeof(struct bak_flash_mem))) {
 		printk("magic2 write err\r");
 		return -DELTA_WRITING_ERROR;
 	}
@@ -642,8 +683,8 @@ int apply_backup_write_status(struct flash_mem *flash_mem)
 int apply_write_status(struct flash_mem *flash,off_t addr)
 {
 	flash->save_flag = SAVE_FLAG;
-	flash_erase(flash_device, addr, PAGE_SIZE);
-	if (flash_write(flash_device, addr, flash, sizeof(struct flash_mem))) {
+	flash_area_erase(status_area(), addr, PAGE_SIZE);
+	if (flash_area_write(status_area(), addr, flash, sizeof(struct flash_mem))) {
 		printk("magic1 write err\r");
 		return -DELTA_WRITING_ERROR;
 	}
@@ -653,7 +694,7 @@ int apply_write_status(struct flash_mem *flash,off_t addr)
 
 int apply_read_status(struct flash_mem *flash)
 {
-	if (flash_read(flash_device, status_address, &g_bak_flash, sizeof(struct bak_flash_mem))) {
+	if (flash_area_read(status_area(), status_address, &g_bak_flash, sizeof(struct bak_flash_mem))) {
 			printk("magic1 read err\r");
 			return -DELTA_WRITING_ERROR;
 	}
@@ -664,7 +705,7 @@ int apply_read_status(struct flash_mem *flash)
 		status_address -= PAGE_SIZE*4;
 	}
 #endif
-	if (flash_read(flash_device, status_address+PAGE_SIZE*3, flash, sizeof(struct flash_mem))) {
+	if (flash_area_read(status_area(), status_address+PAGE_SIZE*3, flash, sizeof(struct flash_mem))) {
 		printk("magic1 read err\r");
 		return -DELTA_WRITING_ERROR;
 	}
