@@ -543,9 +543,9 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 				return -DELTA_PATCH_HEADER_ERROR;
 			}
 
-			printf("\r\nsource hash is matched, now start delta upgrade!!!\r\n");
+			printf("source hash is matched, start delta update\r\n");
 		} else {
-			printk("\r\nsource file hash didn't match, exit upgrade!!!\r\n");
+			printk("source file hash didn't match, exit delta update\r\n");
 			return -DELTA_SOURCE_HASH_ERROR;
 		}
 	#else
@@ -555,7 +555,7 @@ int delta_read_patch_header(uint8_t *hash_buf, uint32_t *size, uint8_t *op)
 		if (flash_write(flash_device, SECONDARY_OFFSET + MCUBOOT_PAD_SIZE, &opFlag, sizeof(opFlag))) {
 			return -DELTA_PATCH_HEADER_ERROR;
 		}
-		printf("\r\nsource hash is matched, now start delta upgrade!!!\r\n");
+		printf("source hash is matched, start delta update\r\n");
 	#endif
 	} else if(header_st.flag == DELTA_OP_START) {
 		*op = DELTA_OP_TRAVERSE;

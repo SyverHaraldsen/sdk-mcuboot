@@ -684,14 +684,14 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
 
     flash_device = DEVICE_DT_GET(FLASH_NODEID);
 	if(!flash_device) {
-        BOOT_LOG_INF("Load flash driver failed!!!\r\n");
+        BOOT_LOG_INF("Load flash driver failed\r\n");
 		return;
 	}
 
     fih_rc = get_source_hash(fap_pri, source_hash);
 	rc = delta_read_patch_header(source_hash, &patch_size, &opFlag);
 	if (rc < 0) {
-		printf("ret=%d	read patch file error, exit delta update process!!!\n", rc);
+		printf("ret=%d	read patch file error, exit delta update process\n", rc);
         flash_area_erase(fap_sec, 0, flash_area_get_size(fap_sec));
 		return;
 	} else {
@@ -700,7 +700,7 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
 #else
         move_up_pages = (((patch_size/2)/PAGE_SIZE > 0) ? ((patch_size/2)/PAGE_SIZE) : 1);
 #endif
-        printf("##patch_size = %d\t opFlag = %02X\t move_up_pages=%d\t status_address=0X%lX\r\n", patch_size, opFlag, move_up_pages,status_address);
+        printf("patch_size = %d\t opFlag = %02X\t move_up_pages=%d\t status_address=0X%lX\r\n", patch_size, opFlag, move_up_pages,status_address);
     }
 #endif
     fixup_revert(state, bs, fap_sec);
@@ -727,7 +727,7 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
         idx++;
     }
 #else
-    BOOT_LOG_INF("Start sector move up \n");
+    BOOT_LOG_INF("Start sector move up\n");
     /** move up source image move_up_pages pages */
     if (bs->op == BOOT_STATUS_OP_MOVE) {
         idx = last_idx;
@@ -751,7 +751,7 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
             goto restore;
         }
     }
-    BOOT_LOG_INF("Traverse end at\n");
+    BOOT_LOG_INF("Traverse end\n");
     /** Now we start to apply patch file to create new image*/
     if(opFlag == DELTA_OP_APPLY) {
 #ifdef MCUBOOT_WRITE_STATUS_DYNAMIC
@@ -771,10 +771,10 @@ swap_run(struct boot_loader_state *state, struct boot_status *bs,
 
         delta_check_and_apply(&flash_pt, &apply_patch);
     }
-    BOOT_LOG_INF("Applying end at\n");
+    BOOT_LOG_INF("Applying end\n");
 restore:
     if(bs->op == BOOT_STATUS_OP_RESTORE) {
-        printf("!!!There is something wrong during apply, let's restore the old image. move_down_pages=%d!!!\r\n", move_up_pages);
+        printf("Apply failed, restore the old image. move_down_pages=%d\r\n", move_up_pages);
         idx = 1;
         while (idx <= last_idx) {
             if (idx >= (bs->idx)) {

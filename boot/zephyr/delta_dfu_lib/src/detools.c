@@ -821,7 +821,7 @@ int detools_apply_patch_finalize(struct detools_apply_patch_t *self_p)
                                         &self_p->patch_reader,
                                         self_p->to_size);
 
-    printf("Apply patch file reslt = %d\n", result);
+    printf("Apply patch file result = %d\n", result);
     return result;
 }
 
