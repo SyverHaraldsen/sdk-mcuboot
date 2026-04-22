@@ -18,8 +18,6 @@
 #include "detools.h"
 
 
-// #define DELTA_ENABLE_LOG			1
-
 /* IMAGE OFFSETS AND SIZES */
 #define PRIMARY_OFFSET 				FLASH_AREA_OFFSET(image_0)
 #define PRIMARY_SIZE 				FLASH_AREA_SIZE(image_0)
@@ -48,10 +46,9 @@
 #define ADDR_LEN 4
 #define DATA_HEADER (DATA_LEN+ADDR_LEN)
 
-#define MAGIC_VALUE3 0x20221500
 #define ERASE_PAGE_SIZE (PAGE_SIZE*2)
 
-#define IMAGE_ARRAY_SIZE PAGE_SIZE
+#define IMAGE_ARRAY_SIZE 512
 #define MAX_WRITE_UNIT 128  //relating to to/from array of process_data in detools.c
 
 /* Error codes. */
@@ -127,6 +124,15 @@ struct bak_flash_mem {
 int traverse_delta_file(struct flash_mem *flash, struct detools_apply_patch_t *apply_patch);
 int delta_apply_init(struct flash_mem *flash,uint32_t patch_size,struct detools_apply_patch_t *apply_patch);
 int delta_check_and_apply(struct flash_mem *flash, struct detools_apply_patch_t *apply_patch);
+
+/**
+ * Bind the primary and secondary flash_area handles that delta logic will use.
+ * Must be called once by the caller (swap_move.c) before any other delta_*
+ * entry point. Enables the secondary slot to live on a different flash device
+ * than the primary — required when mcuboot_secondary is on external flash.
+ */
+int delta_set_flash_areas(const struct flash_area *fap_pri,
+                          const struct flash_area *fap_sec);
 
 /**
  * Functiong for reading the metadata from the patch and

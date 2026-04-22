@@ -813,7 +813,6 @@ int detools_apply_patch_finalize(struct detools_apply_patch_t *self_p)
     do {
         res = apply_patch_process_once(self_p);
     } while (res == 0);
-    //  printf("res=%d\t target_offset=%d\t target_size = %d\n",res, self_p->to_offset,self_p->to_size);
 
     res = write_last_buffer(self_p->arg_p);
     if (res) return res;
@@ -822,7 +821,7 @@ int detools_apply_patch_finalize(struct detools_apply_patch_t *self_p)
                                         &self_p->patch_reader,
                                         self_p->to_size);
 
-    printf("Apply patch file reslt = %d\n", result);
+    printf("Apply patch file result = %d\n", result);
     return result;
 }
 
@@ -841,7 +840,6 @@ int apply_patch_process(struct detools_apply_patch_t *apply_patch_p,
     uint8_t chunk[512];
     size_t patch_offset = offset;
 
-    //printf("patch size 0x%x\t patch_offset=0x%X\r\n", patch_size, patch_offset);
     if(patch_offset > 0) {
         apply_patch_p->patch_offset -= apply_patch_p->chunk.size;       //last read chunk size
     }
@@ -857,12 +855,8 @@ int apply_patch_process(struct detools_apply_patch_t *apply_patch_p,
             increase_patch_offset(arg_p, chunk_size);
 
             if(opFlag == DELTA_OP_APPLY) {
-                 printf("------------patch_offset=%d\t patch_size=%d\t progress = %d%%\n", patch_offset,patch_size,patch_offset*100/patch_size);
+                 printf("patch_offset=%d\t patch_size=%d\t progress = %d%%\n", patch_offset,patch_size,patch_offset*100/patch_size);
             }
-            // else
-            // {
-            //     printf("------------patch_offset=%d\t tickets_at %" PRIu32 "\t progress = %d%%\n",  patch_offset,k_uptime_get_32(),patch_offset*100/patch_size);
-            // }
         } else {
             res = -DETOOLS_IO_FAILED;
         }
