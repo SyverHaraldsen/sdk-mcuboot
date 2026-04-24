@@ -665,6 +665,20 @@ boot_validate_slot(struct boot_loader_state *state, int slot,
         goto out;
     }
 
+#if defined(MCUBOOT_IS_SECOND_STAGE) && defined(MCUBOOT_DECOMPRESS_IMAGES)
+    /* A compressed image in the shared secondary slot is always the
+     * application. For non-application images (e.g. the MCUboot-self S0/S1
+     * slot), skip validation silently — do NOT scramble the slot, or we will
+     * destroy the pending application upgrade that shares this flash area.
+     */
+    if (slot != BOOT_SLOT_PRIMARY &&
+        BOOT_CURR_IMG(state) != CONFIG_MCUBOOT_APPLICATION_IMAGE_NUMBER &&
+        IS_COMPRESSED(hdr)) {
+        fih_rc = FIH_NO_BOOTABLE_IMAGE;
+        goto out;
+    }
+#endif
+
 #if defined(MCUBOOT_SWAP_USING_OFFSET)
     if (slot != BOOT_SLOT_PRIMARY && boot_status_is_reset(bs) &&
         (expected_swap_type == BOOT_SWAP_TYPE_TEST || expected_swap_type == BOOT_SWAP_TYPE_PERM)) {
@@ -807,8 +821,8 @@ check_validity:
     if (fap == BOOT_IMG_AREA(state, BOOT_SLOT_SECONDARY)) {
         struct image_header *secondary_hdr = boot_img_hdr(state, slot);
         uint32_t internal_img_addr = 0; /* either the reset handler addres or the image beginning addres */
-        uint32_t min_addr;
-        uint32_t max_addr;
+        uint32_t min_addr = 0;
+        uint32_t max_addr = 0;
         bool check_addresses = false;
 
 #if CONFIG_MCUBOOT_NETWORK_CORE_IMAGE_NUMBER != -1
@@ -1049,18 +1063,45 @@ boot_validated_swap_type(struct boot_loader_state *state,
     NSIB_OWNED_UNSET(BOOT_CURR_IMG(state));
 
     if (hdr->ih_magic == IMAGE_MAGIC) {
-        rc = flash_area_read(secondary_fa, hdr->ih_hdr_size +
-                             sizeof(uint32_t), &reset_addr,
-                             sizeof(reset_addr));
-        if (rc != 0) {
-            return BOOT_SWAP_TYPE_FAIL;
+        /* Compressed images are by construction application images: MCUboot
+         * cannot decompress its own self-update. Skip the reset-vector based
+         * dispatch, which would read into the compressed payload and return
+         * a garbage address that fails every range check below.
+         */
+        bool is_compressed = (hdr->ih_flags &
+                              (IMAGE_F_COMPRESSED_LZMA1 |
+                               IMAGE_F_COMPRESSED_LZMA2)) != 0;
+
+#ifdef MCUBOOT_IS_SECOND_STAGE
+        /* A compressed image in the shared secondary slot is only ever the
+         * application. If we are evaluating any other image (e.g. the
+         * MCUboot-self S0/S1 slot), ignore it — otherwise validation will
+         * fail (decompressed size > S0/S1 slot size) and the secondary
+         * will be scrambled, destroying the pending app upgrade.
+         */
+        if (is_compressed &&
+            BOOT_CURR_IMG(state) != CONFIG_MCUBOOT_APPLICATION_IMAGE_NUMBER) {
+            return BOOT_SWAP_TYPE_NONE;
+        }
+#endif
+
+        if (!is_compressed) {
+            rc = flash_area_read(secondary_fa, hdr->ih_hdr_size +
+                                 sizeof(uint32_t), &reset_addr,
+                                 sizeof(reset_addr));
+            if (rc != 0) {
+                return BOOT_SWAP_TYPE_FAIL;
+            }
         }
 
         sec_slot_touch(state);
 
 #ifdef  MCUBOOT_IS_SECOND_STAGE
 #if CONFIG_MCUBOOT_NETWORK_CORE_IMAGE_NUMBER != -1
-        if(!(reset_addr >= NETCPU_APP_SLOT_OFFSET && reset_addr < NETCPU_APP_SLOT_END))
+        if(!is_compressed &&
+           !(reset_addr >= NETCPU_APP_SLOT_OFFSET && reset_addr < NETCPU_APP_SLOT_END))
+#else
+        if (!is_compressed)
 #endif
         {
             const struct flash_area *primary_fa;
